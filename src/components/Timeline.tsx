@@ -1,110 +1,123 @@
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Plus, CheckCircle, Trash2, Calendar as CalendarIcon, Download, Upload } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
-
-export interface TimelineItem {
-  id: string;
-  title: string;
-  date: Date;
-}
-
-const STORAGE_KEY = 'timeline-items';
-
-const getInitialItems = (): TimelineItem[] => {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      const parsed = JSON.parse(stored);
-      // Convert date strings back to Date objects
-      return parsed.map((item: any) => ({
-        ...item,
-        date: new Date(item.date)
-      }));
-    }
-  } catch (error) {
-    console.warn('Failed to parse stored timeline items:', error);
-  }
-  
-  // Default items if nothing in localStorage
-  return [
-    {
-      id: '1',
-      title: 'Completed React Timeline Project',
-      date: new Date('2024-01-15'),
-    },
-    {
-      id: '2', 
-      title: 'Finished Advanced TypeScript Course',
-      date: new Date('2024-01-20'),
-    },
-    {
-      id: '3',
-      title: 'Deployed Personal Portfolio',
-      date: new Date('2024-01-25'),
-    }
-  ];
-};
+import { isPocketBaseConfigured, timelineStorage, type TimelineItem } from "@/lib/timelineStorage";
 
 export function Timeline() {
-  const [items, setItems] = useState<TimelineItem[]>(getInitialItems);
+  const [items, setItems] = useState<TimelineItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [storageError, setStorageError] = useState<string | null>(null);
 
   const [showForm, setShowForm] = useState(false);
   const [newItem, setNewItem] = useState({
     title: '',
   });
 
-  // Save to localStorage whenever items change
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-  }, [items]);
+    let isMounted = true;
 
-  const handleAddItem = () => {
-    if (!newItem.title.trim()) return;
+    timelineStorage.list()
+      .then((loadedItems) => {
+        if (!isMounted) return;
+        setItems(loadedItems);
+        setStorageError(null);
+      })
+      .catch((error) => {
+        if (!isMounted) return;
+        const message = error instanceof Error ? error.message : "Failed to load timeline items";
+        setStorageError(message);
+        toast({
+          title: "Storage Error",
+          description: message,
+          variant: "destructive",
+        });
+      })
+      .finally(() => {
+        if (isMounted) setIsLoading(false);
+      });
 
-    const item: TimelineItem = {
-      id: Date.now().toString(),
-      title: newItem.title,
-      date: new Date(),
+    return () => {
+      isMounted = false;
     };
+  }, []);
 
-    setItems(prev => [item, ...prev]);
-    setNewItem({ title: '' });
-    setShowForm(false);
-    
-    toast({
-      title: "🎉 Task Added!",
-      description: `"${newItem.title}" has been added to your timeline.`,
-    });
+  const handleAddItem = async () => {
+    const title = newItem.title.trim();
+    if (!title) return;
+
+    try {
+      const item = await timelineStorage.create(title);
+      setItems(prev => [item, ...prev]);
+      setNewItem({ title: '' });
+      setShowForm(false);
+      setStorageError(null);
+      
+      toast({
+        title: "🎉 Task Added!",
+        description: `"${title}" has been added to your timeline.`,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to add task";
+      setStorageError(message);
+      toast({
+        title: "Add Failed",
+        description: message,
+        variant: "destructive",
+      });
+    }
   };
 
-  const handleDeleteItem = (id: string) => {
+  const handleDeleteItem = async (id: string) => {
     const itemToDelete = items.find(item => item.id === id);
-    setItems(prev => prev.filter(item => item.id !== id));
-    
-    toast({
-      title: "Task Deleted",
-      description: `"${itemToDelete?.title}" has been removed from your timeline.`,
-    });
+
+    try {
+      await timelineStorage.delete(id);
+      setItems(prev => prev.filter(item => item.id !== id));
+      setStorageError(null);
+      
+      toast({
+        title: "Task Deleted",
+        description: `"${itemToDelete?.title}" has been removed from your timeline.`,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to delete task";
+      setStorageError(message);
+      toast({
+        title: "Delete Failed",
+        description: message,
+        variant: "destructive",
+      });
+    }
   };
 
-  const handleUpdateDate = (id: string, newDate: Date) => {
-    setItems(prev => prev.map(item => 
-      item.id === id ? { ...item, date: newDate } : item
-    ));
-    
-    toast({
-      title: "Date Updated",
-      description: `Task date has been updated to ${format(newDate, "PPP")}.`,
-    });
+  const handleUpdateDate = async (id: string, newDate: Date) => {
+    try {
+      const updatedItem = await timelineStorage.updateDate(id, newDate);
+      setItems(prev => prev.map(item => 
+        item.id === id ? updatedItem : item
+      ));
+      setStorageError(null);
+      
+      toast({
+        title: "Date Updated",
+        description: `Task date has been updated to ${format(newDate, "PPP")}.`,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to update date";
+      setStorageError(message);
+      toast({
+        title: "Update Failed",
+        description: message,
+        variant: "destructive",
+      });
+    }
   };
 
   const handleExportCSV = () => {
@@ -132,7 +145,7 @@ export function Timeline() {
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       try {
         const text = e.target?.result as string;
         const lines = text.split('\n').slice(1); // Skip header
@@ -147,28 +160,28 @@ export function Timeline() {
             };
           });
 
-        setItems(prev => {
-          // Filter out duplicates based on title and date
-          const uniqueImported = imported.filter(newItem => 
-            !prev.some(existingItem => 
-              existingItem.title === newItem.title && 
-              existingItem.date.toDateString() === newItem.date.toDateString()
-            )
-          );
-          
-          const skipped = imported.length - uniqueImported.length;
-          
-          toast({
-            title: "Imported",
-            description: `${uniqueImported.length} tasks imported${skipped > 0 ? `, ${skipped} duplicates skipped` : ''}.`,
-          });
-          
-          return [...uniqueImported, ...prev];
+        const uniqueImported = imported.filter(newItem => 
+          !items.some(existingItem => 
+            existingItem.title === newItem.title && 
+            existingItem.date.toDateString() === newItem.date.toDateString()
+          )
+        );
+        
+        const skipped = imported.length - uniqueImported.length;
+        const created = await timelineStorage.import(uniqueImported);
+        setItems(prev => [...created, ...prev]);
+        setStorageError(null);
+        
+        toast({
+          title: "Imported",
+          description: `${created.length} tasks imported${skipped > 0 ? `, ${skipped} duplicates skipped` : ''}.`,
         });
       } catch (error) {
+        const message = error instanceof Error ? error.message : "Failed to parse CSV file. Please check the format.";
+        setStorageError(message);
         toast({
           title: "Import Failed",
-          description: "Failed to parse CSV file. Please check the format.",
+          description: message,
           variant: "destructive",
         });
       }
@@ -190,6 +203,16 @@ export function Timeline() {
           Track and visualize your accomplished tasks
         </p>
       </div>
+
+      <div className="text-center text-sm text-muted-foreground">
+        Storage: {isPocketBaseConfigured ? "PocketBase" : "local browser fallback"}
+      </div>
+
+      {storageError && (
+        <Card className="max-w-2xl mx-auto p-4 border-destructive/50 text-destructive">
+          {storageError}
+        </Card>
+      )}
 
       {/* Add Item Button */}
       <div className="flex justify-center gap-2 flex-wrap">
@@ -248,8 +271,14 @@ export function Timeline() {
         </Card>
       )}
 
+      {isLoading && (
+        <div className="text-center py-12 text-muted-foreground">
+          Loading timeline…
+        </div>
+      )}
+
       {/* Timeline */}
-      <div className="relative max-w-4xl mx-auto">
+      {!isLoading && <div className="relative max-w-4xl mx-auto">
         {/* Timeline Line */}
         <div className="absolute left-22 top-0 bottom-0 w-0.5 bg-border"></div>
 
@@ -317,9 +346,9 @@ export function Timeline() {
             </div>
           ))}
         </div>
-      </div>
+      </div>}
 
-      {sortedItems.length === 0 && (
+      {!isLoading && sortedItems.length === 0 && (
         <div className="text-center py-12">
           <CheckCircle className="w-16 h-16 mx-auto text-muted-foreground mb-4" />
           <h3 className="text-xl font-semibold text-muted-foreground mb-2">No completed tasks yet</h3>

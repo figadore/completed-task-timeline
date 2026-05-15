@@ -64,6 +64,17 @@ This project is built with:
 
 Simply open [Lovable](https://lovable.dev/projects/50eb454d-2c38-47df-9e56-3bc6f750a633) and click on Share -> Publish.
 
+## Storage backend
+
+By default, the app still works with the original browser localStorage behavior. For a self-hosted datastore, configure PocketBase with:
+
+```sh
+VITE_POCKETBASE_URL=https://tasks.example.com
+VITE_POCKETBASE_COLLECTION=tasks
+```
+
+See [docs/pocketbase.md](docs/pocketbase.md) for the PocketBase collection schema and Proxmox/LXC deployment notes.
+
 ## Can I connect a custom domain to my Lovable project?
 
 Yes, you can!
